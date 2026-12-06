@@ -156,6 +156,13 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
             if scan==turn: rotated(headerpage,turn)
             run('--decode','-i',scan,'-o',output,'--expect',digest)
             assert output.read_bytes()==original
+    # 24 pixels per dot puts an 840-pixel block past the 1024-pixel search
+    # window: no grid was found until the decoder learned to halve the scan.
+    oversampled=root/'oversampled.bmp';small=root/'small.bin';small.write_bytes(original[:256])
+    run('--encode','-i',small,'-o',oversampled,'--paper-size','120x120mm','--margin','5mm','--dpi',50,'--image-dpi',1200)
+    p=run('--decode','-i',oversampled,'-o',output)
+    assert output.read_bytes()==original[:256] and 'Retrying at 1/2 resolution' in p.stdout,p.stdout
+    oversampled.unlink()
     # Dense first page plus a short last page, with and without recovery groups.
     headerdata=root/'header-data.bin';headerdata.write_bytes((bytes(range(256))*220)[:56000])
     for redundancy in [0,5]:

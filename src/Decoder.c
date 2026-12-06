@@ -535,8 +535,32 @@ static void Getgridposition(t_procdata *pdata) {
 // ponytail: nine fixed windows, so an unreadable page pays for all nine -
 // 01.bmp went from 107 to 537 seconds. A time budget instead of a count is the
 // upgrade, once there is a scan that needs it read rather than refused faster.
+// A block wider than the 1024-pixel search window - about 20 scan pixels per
+// dot, a 50 dpi sheet scanned at 1200 dpi - leaves no two grid lines in it to
+// find. Once the search has failed, halve the bitmap (2x2 average, in place)
+// and search again, at most three times.
+// shortcut: the halved bitmap gets the central search only, not the nine
+// windows; add them if an oversampled scan with an off-centre grid turns up.
+static int Shrinkgrid(t_procdata *pdata) {
+  int i,j,w=pdata->sizex,sizex=w/2,sizey=pdata->sizey/2;
+  int mode=pdata->mode,shrink=pdata->shrink+1;
+  uchar *data=pdata->data,*ps;
+  if (shrink>3 || sizex<=3*NDOT || sizey<=3*NDOT) return 0;
+  for (j=0; j<sizey; j++) {            // Writes never overtake the reads
+    ps=data+2*j*w;
+    for (i=0; i<sizex; i++,ps+=2)
+      data[j*sizex+i]=(uchar)((ps[0]+ps[1]+ps[w]+ps[w+1]+2)/4);
+  };
+  pdata->data=NULL;                    // Keep the input; discard only attempt buffers
+  Startbitmapdecoding(pdata,data,sizex,sizey);
+  pdata->mode=mode;
+  pdata->shrink=shrink;
+  printf("Retrying at 1/%d resolution...\n",1<<shrink);
+  return 1;
+}
+
 static int Retrygrid(t_procdata *pdata) {
-  if (pdata->gridtry>=9) return 0;
+  if (pdata->gridtry>=9 || pdata->shrink) return Shrinkgrid(pdata);
   int attempt=pdata->gridtry+1,sizex=pdata->sizex,sizey=pdata->sizey,mode=pdata->mode;
   uchar *data=pdata->data;
   pdata->data=NULL;                    // Keep the input; discard only attempt buffers

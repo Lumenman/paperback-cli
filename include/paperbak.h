@@ -229,6 +229,7 @@ void   Printfile(const char *path, const char *bmp);
 
 typedef struct t_procdata {            // Descriptor of processed data
   int            gridtry;              // 0: original search, 1..9: fallback windows
+  int            shrink;               // Times the bitmap was halved, 0..3
   int            usederasures;         // Last accepted block needed RS erasures
   int            step;                 // Next data processing step (0 - idle)
   int            mode;                 // Set of M_xxx
