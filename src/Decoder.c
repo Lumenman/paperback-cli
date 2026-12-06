@@ -560,6 +560,11 @@ static int Shrinkgrid(t_procdata *pdata) {
 }
 
 static int Retrygrid(t_procdata *pdata) {
+  if (pdata->rectified) {              // The rectified copy gets one search
+    if (pdata->rectified==2) Reporterror("Page label is not readable");
+    pdata->step=0;
+    return 1;
+  };
   if (pdata->gridtry>=9 || pdata->shrink) return Shrinkgrid(pdata);
   int attempt=pdata->gridtry+1,sizex=pdata->sizex,sizey=pdata->sizey,mode=pdata->mode;
   uchar *data=pdata->data;
@@ -1352,6 +1357,24 @@ static void Printqualitymap(t_procdata *pdata) {
   };
 };
 
+// A page that left blocks behind, or its label, gets one more pass over a
+// rectified copy of the bitmap (see Rectify.c): a curved or photographed sheet
+// can lose blocks to a step that drifts from block to block. What that pass
+// reads joins what was accepted already, as from a second scan of the sheet.
+static t_superblock rectlabel;         // Label read before the rectified pass
+
+static int Rectifypass(t_procdata *pdata,int kind) {
+  int sizex,sizey,mode=pdata->mode;
+  uchar *data=Rectifygrid(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
+  if (data==NULL)
+    return 0;
+  Startbitmapdecoding(pdata,data,sizex,sizey);  // Frees the original bitmap
+  pdata->mode=mode;
+  pdata->rectified=kind;
+  printf("Retrying on a rectified grid...\n");
+  return 1;
+}
+
 // Passes gathered data to file processor and frees resources allocated by call
 // to Preparefordecoding().
 static void Finishdecoding(t_procdata *pdata) {
@@ -1362,10 +1385,16 @@ static void Finishdecoding(t_procdata *pdata) {
   if (pdata->superblock.addr==0 && pdata->ngood==0 && Retrygrid(pdata)) return;
   if (pb_qualitymap)
     Printqualitymap(pdata);
-  Printdotwidth(pdata);
+  if (!pdata->rectified)               // The ruler measures the scan, not
+    Printdotwidth(pdata);              // a resampled copy of it
+  // A label lost on the first pass may still be read on a rectified copy, so
+  // its error waits for that pass; one read before carries over to it.
+  if (pdata->superblock.addr==0 && pdata->rectified==1)
+    pdata->superblock=rectlabel;
   // Pass gathered data to file processor.
-  if (pdata->superblock.addr==0)
-    Reporterror("Page label is not readable");
+  if (pdata->superblock.addr==0) {
+    if (!pdata->rectified && Rectifypass(pdata,2)) return;
+    Reporterror("Page label is not readable"); }
   else {
     fileindex=Startnextpage(&pdata->superblock);
     if (fileindex>=0) {
@@ -1373,7 +1402,10 @@ static void Finishdecoding(t_procdata *pdata) {
         Addblock(pdata->blocklist+i,fileindex);
       Finishpage(fileindex,
         pdata->ngood+pdata->nsuper,pdata->nbad,pdata->nrestored);
-      ;
+      if (!Pagecomplete(fileindex) && !pdata->rectified) {
+        rectlabel=pdata->superblock;
+        if (Rectifypass(pdata,1)) return;
+      };
     };
   };
   // Page processed.

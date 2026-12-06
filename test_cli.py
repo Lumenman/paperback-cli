@@ -163,6 +163,19 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     p=run('--decode','-i',oversampled,'-o',output)
     assert output.read_bytes()==original[:256] and 'Retrying at 1/2 resolution' in p.stdout,p.stdout
     oversampled.unlink()
+    # A curved sheet: the local step drifts by up to 15% down the page, past the
+    # tolerance of one global step. 59 of 334 blocks were lost until a page left
+    # incomplete got a second pass over a rectified copy of itself.
+    curved=root/'curved.bmp';bigger=root/'bigger.bin';bigger.write_bytes((original*8)[:30000])
+    run('--encode','-i',bigger,'-o',curved,'--dpi',100)
+    b,w,h,off,stride=bmp(curved);pixels=bytes(b[off:off+stride*h])
+    for y in range(h):
+        t=y/h;sy=min(max(int(y+0.15*h*(t*t-t)+.5),0),h-1)
+        b[off+y*stride:off+(y+1)*stride]=pixels[sy*stride:(sy+1)*stride]
+    curved.write_bytes(b)
+    p=run('--decode','-i',curved,'-o',output)
+    assert output.read_bytes()==bigger.read_bytes() and 'Retrying on a rectified grid' in p.stdout,p.stdout
+    curved.unlink()
     # Dense first page plus a short last page, with and without recovery groups.
     headerdata=root/'header-data.bin';headerdata.write_bytes((bytes(range(256))*220)[:56000])
     for redundancy in [0,5]:

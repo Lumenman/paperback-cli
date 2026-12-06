@@ -230,6 +230,8 @@ void   Printfile(const char *path, const char *bmp);
 typedef struct t_procdata {            // Descriptor of processed data
   int            gridtry;              // 0: original search, 1..9: fallback windows
   int            shrink;               // Times the bitmap was halved, 0..3
+  int            rectified;            // Pass over a rectified copy: 1 if the
+                                       // page label was read before it, else 2
   int            usederasures;         // Last accepted block needed RS erasures
   int            step;                 // Next data processing step (0 - idle)
   int            mode;                 // Set of M_xxx
@@ -280,6 +282,7 @@ extern t_procdata pb_procdata;            // Descriptor of processed data
 void   Nextdataprocessingstep(t_procdata *pdata);
 void   Freeprocdata(t_procdata *pdata);
 void   Startbitmapdecoding(t_procdata *pdata,uchar *data,int sizex,int sizey);
+uchar  *Rectifygrid(const uchar *src,int width,int height,int *outx,int *outy);
 void   Stopbitmapdecoding(t_procdata *pdata);
 int    Decodeblock(t_procdata *pdata,int posx,int posy,t_data *result);
 
@@ -325,6 +328,7 @@ void   Closefproc(int slot);
 int    Startnextpage(t_superblock *superblock);
 int    Addblock(t_block *block,int slot);
 int    Finishpage(int slot,int ngood,int nbad,uint32_t nrestored);
+int    Pagecomplete(int slot);
 void   Reportpagelabel(const char *label);
 int    Namefrompagelabel(const char *label,char *out,int size);
 int    Saverestoredfile(int slot,int force);

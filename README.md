@@ -48,6 +48,8 @@ The last command reads `scan_0001.bmp` through `scan_0004.bmp`. A numbered seque
 
 A scan made at a much higher resolution than the sheet needs is read too: when no grid is found, the decoder halves the scan and searches again, down to 1/8.
 
+A sheet that is curved, or photographed rather than scanned, loses blocks where the spacing of its grid drifts away from the average. A page left incomplete is therefore read a second time from a rectified copy: every grid intersection is located, each block is resampled flat on its own, and the decoder prints `Retrying on a rectified grid`. What that pass reads joins what the first one accepted, as from a second scan. The copy needs the sheet to lie square in the image -- a tilt of half a degree already defeats it -- so it only ever adds blocks and never replaces the first pass.
+
 Scans may be repeated, supplied out of order, or rotated by 180 degrees. Rotation by multiples of 90 degrees and mirroring are detected by the decoder; small skew is also supported. Successfully decoded blocks and recovery blocks accumulate across all scans in a single invocation. Repeated scans can fill each other's gaps. This combines decoded blocks, not image pixels. Scans identified as different files cannot be written to the same output.
 
 `--quality-map` prints one character per block of every page decoded: a digit for a block that was read (the digit counts the bytes its ECC had to repair), `+` for ten or more repairs, `#` for a block that was located but stayed unreadable, and `.` for a block the grid search never found. The pattern names the cause. Dots in a contiguous band or at the edges mean the raster itself was lost there: the sheet is warped, cropped or skewed. Hashes scattered over the page mean the raster was found but the dots are too poor to read: print the page at the printer's native resolution with `--image-dpi`, scan at four pixels per dot, and turn off the scanner's auto-levels, sharpening and descreening. Rising digits across an otherwise clean page mean the margin is thinning before it runs out.
@@ -101,7 +103,7 @@ Exit status: **0** complete verified output, **1** failure (including output/map
 
 This program is free software under the **GNU General Public License version 3**; see `LICENSE`. It comes with no warranty. Test a print/scan/restore cycle with your actual printer and scanner before relying on paper backups.
 
-Forked from Oleh Yuschuk's [PaperBack](http://www.ollydbg.de/Paperbak/index.html), whose sources are licensed under the GPL version 2 or, at your option, any later version, with command-line contributions by scuti and surkeh. The Reed-Solomon implementation in `src/Ecc.c` is derived from software by Phil Karn KA9Q, copyright 2002, under the GPL. Keep the copyright and license headers in the source files intact when you redistribute this code.
+Forked from Oleh Yuschuk's [PaperBack](http://www.ollydbg.de/Paperbak/index.html), whose sources are licensed under the GPL version 2 or, at your option, any later version, with command-line contributions by scuti and surkeh. The grid rectification in `src/Rectify.c` is ported from `paperbak_rectify.cpp` of Paper A4 1.2, a GPL v3 macOS port of PaperBack. The Reed-Solomon implementation in `src/Ecc.c` is derived from software by Phil Karn KA9Q, copyright 2002, under the GPL. Keep the copyright and license headers in the source files intact when you redistribute this code.
 
 ### Modifications
 
@@ -112,6 +114,7 @@ This is a modified version of paperback-cli. Changes against the upstream projec
 - Damaged scans are handled by `--force`, which writes the output to the exact path given, fills unreadable ranges with zeros and records them in an `OUTPUT.map` sidecar.
 - Block decoding retries with erasures: the 32 least reliable bytes of a failed block are located for the Reed-Solomon code, which corrects 32 bytes of known position against 16 of unknown position. A stripe eight dot rows wide, faded to the black/white threshold, is now read where blocks were previously lost.
 - A scan with 20 or more pixels per dot (a 50 dpi sheet scanned at 1200 dpi) used to find no grid: a block was wider than the decoder's 1024-pixel search window. When the search fails, the scan is now halved and searched again, up to three times.
+- A page left incomplete is read again from a rectified copy, each block resampled flat from its own located corners. A sheet whose block spacing drifts 15% or 30% down the page, which lost 59 and 157 of 334 blocks, is now read whole.
 - The dot overlap correction in the decoder sampled the transposed cell of the block; it now reads the cell it corrects.
 - `lib/PortLibC` is a plain directory in this repository instead of a git submodule.
 

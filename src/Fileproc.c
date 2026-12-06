@@ -225,6 +225,15 @@ int Addblock(t_block *block,int slot) {
 // Processes gathered data. Returns -1 on error, 0 if file is complete and
 // number of pages to scan if there is still missing data. In the last case,
 // fills list of several first remaining pages in file descriptor.
+// 1 when every block of the page last started in this slot is in.
+int Pagecomplete(int slot) {
+  t_fproc *pf=pb_fproc+slot;
+  int j,onpage=(int)(pf->pagesize/NDATA),firstblock=(pf->page-1)*onpage;
+  for (j=firstblock; j<firstblock+onpage && j<pf->nblock; j++)
+    if (pf->datavalid[j]!=1) return 0;
+  return 1;
+};
+
 int Finishpage(int slot,int ngood,int nbad,uint32_t nrestored) {
   int i,j,r,rmin,rmax,nrec,irec,firstblock,nrempages,onpage;
   uchar *pr,*pd;
@@ -277,10 +286,7 @@ int Finishpage(int slot,int ngood,int nbad,uint32_t nrestored) {
   };
   // Check whether there are still bad blocks on the page.
   onpage=(int)(pf->pagesize/NDATA);
-  firstblock=(pf->page-1)*onpage;
-  for (j=firstblock; j<firstblock+onpage && j<pf->nblock; j++) {
-    if (pf->datavalid[j]!=1) break; };
-  if (j<firstblock+onpage && j<pf->nblock)
+  if (!Pagecomplete(slot))
     Message("Unrecoverable errors on page, please scan it again\n",0);
   else if (nbad>0)
     Message("Page processed, all bad blocks successfully restored\n",0);
