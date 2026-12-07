@@ -42,8 +42,9 @@ static double dimension(const char *s) {
 }
 static void help(void) {
  puts("Usage: paperback-cli --encode -i FILE -o PAGE.bmp|SHEETS.pdf [options]\n"
- "       paperback-cli --decode -i SCAN.bmp [-i SCAN2.bmp ...] [-o FILE]\n"
- "       paperback-cli --decode [-o FILE] SCAN1.bmp SCAN2.bmp ...\n"
+ "       paperback-cli --decode -i SCAN [-i SCAN2 ...] [-o FILE]\n"
+ "       paperback-cli --decode [-o FILE] SCAN1 SCAN2 ...\n"
+ "  SCAN                  A BMP, PNG or JPEG scan or photo (not HEIC)\n"
  "  -p, --pages N         Read base_0001.bmp through base_NNNN.bmp\n"
  "  --expect HEX          Check the restored file against a SHA-256 digest\n"
  "                        (a decode prints the digest it wrote in any case)\n"

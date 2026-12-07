@@ -29,7 +29,9 @@
 #include <windows.h>
 #endif
 #include <stdlib.h>
+#include <string.h>
 #include "Bitmap.h"
+#include "stb_image.h"
 
 #include "paperbak.h"
 #include "Resource.h"
@@ -38,15 +40,46 @@
 
 
 
+// A PNG or JPEG scan or photo, as grayscale (luma) in the decoder's bottom-up
+// row order. The size limits are the BMP path's.
+// shortcut: EXIF orientation is ignored; the decoder finds a turned grid itself.
+static int Decodeimage(const char *path) {
+  int width,height,channels;
+  if(!stbi_info(path,&width,&height,&channels)) {
+    Reporterror("Unsupported image (expected BMP, PNG or JPEG)");return -1;}
+  if(width<128 || height<128 || width>32768 || height>32768 || (size_t)width*height>268435456) {
+    Reporterror("Image size out of range");return -1;}
+  uchar *image=stbi_load(path,&width,&height,&channels,1);
+  uchar *data=image?malloc((size_t)width*height):NULL;
+  if(!data) {
+    Reporterror(image?"Low memory":"Damaged or unsupported PNG/JPEG");
+    stbi_image_free(image);return -1;}
+  for(int y=0;y<height;y++)
+    memcpy(data+(size_t)(height-1-y)*width,image+(size_t)y*width,width);
+  stbi_image_free(image);
+  Startbitmapdecoding(&pb_procdata,data,width,height);
+  return 0;
+}
+
 // Validate all offsets before converting to bottom-up grayscale. With --force,
 // missing pixel bytes in a truncated BMP are white, never uninitialized memory.
+// Anything that does not start with "BM" goes to Decodeimage().
 int Decodebitmap(char *path) {
   FILE *f=fopen(path,"rb");
   BITMAPFILEHEADER file;
   BITMAPINFOHEADER info;
-  uchar palette[256], *data=NULL, *row=NULL;
+  uchar palette[256], *data=NULL, *row=NULL, magic[12]={0};
   int result=-1;
   if(!f) {Reporterror("Unable to open bitmap");return -1;}
+  if(fread(magic,1,sizeof(magic),f)<2 || magic[0]!='B' || magic[1]!='M') {
+    fclose(f);
+    // An iPhone photo: HEVC inside, which would need a codec library.
+    if(memcmp(magic+4,"ftyp",4)==0 && (memcmp(magic+8,"hei",3)==0 || memcmp(magic+8,"mif1",4)==0)) {
+      Reporterror("HEIC is not supported; save the photo as JPEG (on iPhone: Settings > Camera > Formats > Most Compatible)");
+      return -1;}
+    return Decodeimage(path);
+  }
+  rewind(f);
   if(fread(&file,1,sizeof(file),f)!=sizeof(file) || fread(&info,1,sizeof(info),f)!=sizeof(info)) goto invalid;
   if(file.bfType!=CHAR_BM || info.biSize!=sizeof(info) || info.biPlanes!=1 ||
      (info.biBitCount!=8 && info.biBitCount!=24) || info.biCompression!=BI_RGB ||

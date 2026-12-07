@@ -10,10 +10,10 @@ SDIR=src
 PDIR=lib/PortLibC
 CC=gcc
 CFLAGS=-O2 -std=gnu11
-CPPFLAGS=-Iinclude -I$(PDIR)/include
+CPPFLAGS=-Iinclude -I$(PDIR)/include -Ilib/stb
 LDLIBS=-lm
-SOURCES=$(SDIR)/main.c $(SDIR)/paperbak.c $(SDIR)/Printer.c $(SDIR)/Scanner.c $(SDIR)/Fileproc.c $(SDIR)/Decoder.c $(SDIR)/Rectify.c $(SDIR)/Crc16.c $(SDIR)/Sha256.c $(SDIR)/Text.c $(SDIR)/Ecc.c $(PDIR)/src/FileAttributes.c $(PDIR)/src/Borland.c
-HEADERS=$(wildcard include/*.h) $(wildcard $(PDIR)/include/*.h)
+SOURCES=$(SDIR)/main.c $(SDIR)/paperbak.c $(SDIR)/Printer.c $(SDIR)/Scanner.c $(SDIR)/Fileproc.c $(SDIR)/Decoder.c $(SDIR)/Rectify.c $(SDIR)/Image.c $(SDIR)/Crc16.c $(SDIR)/Sha256.c $(SDIR)/Text.c $(SDIR)/Ecc.c $(PDIR)/src/FileAttributes.c $(PDIR)/src/Borland.c
+HEADERS=$(wildcard include/*.h) $(wildcard $(PDIR)/include/*.h) $(wildcard lib/stb/*.h)
 
 .PHONY: all main test check sanitize clean
 all: $(EX)

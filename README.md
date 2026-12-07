@@ -44,7 +44,7 @@ paperback-cli --decode -i scan1.bmp -i scan2.bmp -o restored.bin
 paperback-cli --decode -i scan.bmp -p 4 -o restored.bin
 ```
 
-The last command reads `scan_0001.bmp` through `scan_0004.bmp`. A numbered sequence accepts one input basename. Other forms accept arbitrary scan paths. Input is uncompressed 8-bit paletted or 24-bit BMP, including top-down BMPs; convert PNG/JPEG/TIFF scans first.
+The last command reads `scan_0001.bmp` through `scan_0004.bmp`. A numbered sequence accepts one input basename. Other forms accept arbitrary scan paths. Input is a BMP (uncompressed 8-bit paletted or 24-bit, including top-down), a PNG or a JPEG, so a scan or a phone photo can be passed as it is; colour is read as grayscale. HEIC, the iPhone default, is not read: set the camera to JPEG (Settings > Camera > Formats > Most Compatible) or convert the photo first. A photo reads when the sheet fills most of the frame and the picture has good contrast; if a few blocks are missing, pass a second photo of the same sheet as another input.
 
 A scan made at a much higher resolution than the sheet needs is read too: when no grid is found, the decoder halves the scan and searches again, down to 1/8.
 
@@ -103,7 +103,7 @@ Exit status: **0** complete verified output, **1** failure (including output/map
 
 This program is free software under the **GNU General Public License version 3**; see `LICENSE`. It comes with no warranty. Test a print/scan/restore cycle with your actual printer and scanner before relying on paper backups.
 
-Forked from Oleh Yuschuk's [PaperBack](http://www.ollydbg.de/Paperbak/index.html), whose sources are licensed under the GPL version 2 or, at your option, any later version, with command-line contributions by scuti and surkeh. The grid rectification in `src/Rectify.c` is ported from `paperbak_rectify.cpp` of Paper A4 1.2, a GPL v3 macOS port of PaperBack. The Reed-Solomon implementation in `src/Ecc.c` is derived from software by Phil Karn KA9Q, copyright 2002, under the GPL. Keep the copyright and license headers in the source files intact when you redistribute this code.
+Forked from Oleh Yuschuk's [PaperBack](http://www.ollydbg.de/Paperbak/index.html), whose sources are licensed under the GPL version 2 or, at your option, any later version, with command-line contributions by scuti and surkeh. The grid rectification in `src/Rectify.c` is ported from `paperbak_rectify.cpp` of Paper A4 1.2, a GPL v3 macOS port of PaperBack. PNG and JPEG are read by `stb_image.h` by Sean Barrett (`lib/stb`, public domain or MIT). The Reed-Solomon implementation in `src/Ecc.c` is derived from software by Phil Karn KA9Q, copyright 2002, under the GPL. Keep the copyright and license headers in the source files intact when you redistribute this code.
 
 ### Modifications
 

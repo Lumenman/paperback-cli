@@ -1,6 +1,6 @@
 """End-to-end checks: python test_cli.py [path/to/paperback-cli]. Stdlib only."""
 from pathlib import Path
-import hashlib, os, random, struct, subprocess, sys, tempfile
+import hashlib, os, random, struct, subprocess, sys, tempfile, zlib
 
 EXE = str(Path(sys.argv[1] if len(sys.argv)>1 else ('paperback-cli.exe' if os.name=='nt' else './paperback-cli')).resolve())
 
@@ -38,6 +38,19 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     run('--decode','-i',page,'-o',output);assert output.read_bytes()==original
     turn=root/'turned.bmp';rotated(page,turn)
     run('--decode','-i',turn,'-o',output);assert output.read_bytes()==original
+    # PNG and JPEG are read as they are, without converting to BMP first. The
+    # PNG is built here from the page; the JPEG is a 1.5-degree turned 80x80mm
+    # page of bytes 0..255 at -d 100, saved by Pillow at quality 75.
+    palette=bytes(b[54+4*i] for i in range(256))
+    rows=(b'\0'+bytes(b[off+(h-1-y)*stride:off+(h-1-y)*stride+w]).translate(palette) for y in range(h))
+    chunk=lambda t,d:struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+    png=root/'page.png'
+    png.write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b''))
+    run('--decode','-i',png,'-o',output);assert output.read_bytes()==original
+    png.unlink()
+    run('--decode','-i',Path(__file__).resolve().parent/'test_page.jpg','-o',output);assert output.read_bytes()==bytes(range(256))
+    heic=root/'photo.heic';heic.write_bytes(b'\0\0\0\x18ftypheic'+bytes(16))
+    p=run('--decode','-i',heic,'-o',output,code=1);assert 'HEIC is not supported' in p.stdout+p.stderr,p.stdout
     # Top-down BMP and default 256-entry palette are both valid BMP variants.
     top=bytearray(b);struct.pack_into('<i',top,22,-h);struct.pack_into('<I',top,46,0)
     top[off:]=b''.join(b[off+y*stride:off+(y+1)*stride] for y in reversed(range(h)))
