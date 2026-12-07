@@ -230,8 +230,9 @@ void   Printfile(const char *path, const char *bmp);
 typedef struct t_procdata {            // Descriptor of processed data
   int            gridtry;              // 0: original search, 1..9: fallback windows
   int            shrink;               // Times the bitmap was halved, 0..3
-  int            rectified;            // Pass over a rectified copy: 1 if the
+  int            rectified;            // Pass over a resampled copy: 1 if the
                                        // page label was read before it, else 2
+  int            unwarped;             // That copy only has perspective undone
   int            usederasures;         // Last accepted block needed RS erasures
   int            step;                 // Next data processing step (0 - idle)
   int            mode;                 // Set of M_xxx
@@ -283,6 +284,7 @@ void   Nextdataprocessingstep(t_procdata *pdata);
 void   Freeprocdata(t_procdata *pdata);
 void   Startbitmapdecoding(t_procdata *pdata,uchar *data,int sizex,int sizey);
 uchar  *Rectifygrid(const uchar *src,int width,int height,int *outx,int *outy);
+uchar  *Unperspective(const uchar *src,int width,int height,int *outx,int *outy);
 void   Stopbitmapdecoding(t_procdata *pdata);
 int    Decodeblock(t_procdata *pdata,int posx,int posy,t_data *result);
 

@@ -560,17 +560,22 @@ static int Shrinkgrid(t_procdata *pdata) {
 }
 
 static int Retrygrid(t_procdata *pdata) {
-  if (pdata->rectified) {              // The rectified copy gets one search
+  // A rectified copy gets one search; a perspective-corrected one, the
+  // windows too, but not the halving: it is no finer than the photo was.
+  if (pdata->rectified && (!pdata->unwarped || pdata->gridtry>=9)) {
     if (pdata->rectified==2) Reporterror("Page label is not readable");
     pdata->step=0;
     return 1;
   };
   if (pdata->gridtry>=9 || pdata->shrink) return Shrinkgrid(pdata);
   int attempt=pdata->gridtry+1,sizex=pdata->sizex,sizey=pdata->sizey,mode=pdata->mode;
+  int rectified=pdata->rectified,unwarped=pdata->unwarped;
   uchar *data=pdata->data;
   pdata->data=NULL;                    // Keep the input; discard only attempt buffers
   Startbitmapdecoding(pdata,data,sizex,sizey);
   pdata->mode=mode;
+  pdata->rectified=rectified;
+  pdata->unwarped=unwarped;
   pdata->gridtry=attempt;
   pdata->gridxmin=pdata->gridymin=0;
   pdata->gridxmax=sizex;
@@ -1357,21 +1362,30 @@ static void Printqualitymap(t_procdata *pdata) {
   };
 };
 
-// A page that left blocks behind, or its label, gets one more pass over a
-// rectified copy of the bitmap (see Rectify.c): a curved or photographed sheet
-// can lose blocks to a step that drifts from block to block. What that pass
-// reads joins what was accepted already, as from a second scan of the sheet.
-static t_superblock rectlabel;         // Label read before the rectified pass
+// A page that left blocks behind, or its label, gets more passes over
+// resampled copies of the bitmap (see Rectify.c). A photo taken at an angle
+// shows the grid as a trapezoid: first a copy with that perspective undone.
+// A curved sheet loses blocks to a step that drifts from block to block: then
+// a rectified copy, of the perspective-corrected one if there was one. What a
+// pass reads joins what was accepted already, as from another scan of the sheet.
+static t_superblock rectlabel;         // Label read before the resampled pass
 
 static int Rectifypass(t_procdata *pdata,int kind) {
-  int sizex,sizey,mode=pdata->mode;
-  uchar *data=Rectifygrid(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
+  int sizex,sizey,mode=pdata->mode,unwarped=0;
+  uchar *data=NULL;
+  if (!pdata->rectified) {
+    data=Unperspective(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
+    unwarped=data!=NULL; };
+  if (data==NULL)
+    data=Rectifygrid(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
   if (data==NULL)
     return 0;
   Startbitmapdecoding(pdata,data,sizex,sizey);  // Frees the original bitmap
   pdata->mode=mode;
   pdata->rectified=kind;
-  printf("Retrying on a rectified grid...\n");
+  pdata->unwarped=unwarped;
+  printf(unwarped?"Retrying with the perspective undone...\n":
+    "Retrying on a rectified grid...\n");
   return 1;
 }
 
@@ -1387,13 +1401,13 @@ static void Finishdecoding(t_procdata *pdata) {
     Printqualitymap(pdata);
   if (!pdata->rectified)               // The ruler measures the scan, not
     Printdotwidth(pdata);              // a resampled copy of it
-  // A label lost on the first pass may still be read on a rectified copy, so
-  // its error waits for that pass; one read before carries over to it.
+  // A label lost on the first pass may still be read on a resampled copy, so
+  // its error waits for those passes; one read before carries over to them.
   if (pdata->superblock.addr==0 && pdata->rectified==1)
     pdata->superblock=rectlabel;
   // Pass gathered data to file processor.
   if (pdata->superblock.addr==0) {
-    if (!pdata->rectified && Rectifypass(pdata,2)) return;
+    if ((!pdata->rectified || pdata->unwarped) && Rectifypass(pdata,2)) return;
     Reporterror("Page label is not readable"); }
   else {
     fileindex=Startnextpage(&pdata->superblock);
@@ -1402,7 +1416,7 @@ static void Finishdecoding(t_procdata *pdata) {
         Addblock(pdata->blocklist+i,fileindex);
       Finishpage(fileindex,
         pdata->ngood+pdata->nsuper,pdata->nbad,pdata->nrestored);
-      if (!Pagecomplete(fileindex) && !pdata->rectified) {
+      if (!Pagecomplete(fileindex) && (!pdata->rectified || pdata->unwarped)) {
         rectlabel=pdata->superblock;
         if (Rectifypass(pdata,1)) return;
       };

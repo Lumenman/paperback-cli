@@ -176,6 +176,19 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     p=run('--decode','-i',curved,'-o',output)
     assert output.read_bytes()==bigger.read_bytes() and 'Retrying on a rectified grid' in p.stdout,p.stdout
     curved.unlink()
+    # A photo taken at an angle: the grid is a trapezoid, one end 10% narrower.
+    # Half the blocks were lost until an incomplete page got a pass with the
+    # perspective undone.
+    trapezoid=root/'trapezoid.bmp';medium=root/'medium.bin';medium.write_bytes((original*3)[:9000])
+    run('--encode','-i',medium,'-o',trapezoid,'--dpi',100,'--paper-size','120x160mm','--margin','10mm')
+    b,w,h,off,stride=bmp(trapezoid);pixels=bytes(b[off:off+stride*h])
+    for y in range(h):
+        s=1-0.1*y/h;row=pixels[y*stride:y*stride+w]
+        b[off+y*stride:off+y*stride+w]=bytes(row[i] if 0<=i<w else 255 for i in (int(w/2+(x-w/2)/s) for x in range(w)))
+    trapezoid.write_bytes(b)
+    p=run('--decode','-i',trapezoid,'-o',output)
+    assert output.read_bytes()==medium.read_bytes() and 'Retrying with the perspective undone' in p.stdout,p.stdout
+    trapezoid.unlink()
     # Dense first page plus a short last page, with and without recovery groups.
     headerdata=root/'header-data.bin';headerdata.write_bytes((bytes(range(256))*220)[:56000])
     for redundancy in [0,5]:
