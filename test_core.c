@@ -121,7 +121,7 @@ int main(void) {
   // A digest that does not describe the bytes is a failure, with or without
   // --force. The bytes are still written; it is the verdict that differs.
   setup_digest(original,512,1);
-  assert(Saverestoredfile(0,0)==-1);matches(original,512);
+  assert(Saverestoredfile(0,0)==-1);matches(original,512);map_contains(", but the page carries ");
   setup_digest(original,512,1);
   assert(Saverestoredfile(0,1)==-1);matches(original,512);
   // Losing only a block that lies past origsize costs the check, not the file:
@@ -131,6 +131,7 @@ int main(void) {
   assert(pb_fproc[0].nblock*NDATA>512+SHA256_SIZE);
   pb_fproc[0].datavalid[pb_fproc[0].nblock-1]=0;pb_fproc[0].ndata--;
   assert(Saverestoredfile(0,0)==0);matches(original,512);map_contains("COMPLETE");
+  map_contains("File checksum: not checked");map_contains("was not recovered");
   setup(original,512);
   // A zero CRC is a checksum value, not a legacy 'skip verification' marker.
   assert(pb_fproc[0].filecrc!=0);pb_fproc[0].filecrc=0;assert(Saverestoredfile(0,0)==-1);
@@ -151,6 +152,22 @@ int main(void) {
   assert(pb_fproc[slot].ndata==2);
   for(int i=90;i<180;i++) assert(pb_fproc[slot].data[i]==0x24);
   Closefproc(slot);
+  // More files than there are slots: the page is refused and counted, and
+  // --force does not turn a file that was left out into a success.
+  memset(&meta,0,sizeof(meta));meta.datasize=meta.origsize=90;meta.pagesize=90;meta.page=1;
+  for(int i=0;i<=NFILE;i++) {
+    snprintf(meta.name,sizeof(meta.name),"file%d",i);
+    assert(Startnextpage(&meta)==(i<NFILE?i:-1));
+  }
+  assert(pb_filesdropped==1);
+  for(int i=0;i<NFILE;i++) Closefproc(i);
+  {
+    char *args[]={"paperback-cli","--decode","--force","-o","core-output.rar","test_page.jpg",NULL};
+    uchar bytes[256];for(int i=0;i<256;i++) bytes[i]=(uchar)i;
+    assert(paperback_main(6,args)==1);matches(bytes,256);
+    pb_filesdropped=0;optind=1;
+    assert(paperback_main(6,args)==0);matches(bytes,256);remove("core-output.rar.map");
+  }
   // A page label turns into a file name only after being read as a name and
   // never as a path: those bytes come off a scanned sheet and can say anything.
   {

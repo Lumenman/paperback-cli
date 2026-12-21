@@ -28,9 +28,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
-#else
-#include <unistd.h>                    // close(), beside the open() below
 #endif
+#include <unistd.h>                    // close() and ftruncate()
 #include <sys/stat.h>
 #include <ctype.h>
 #include <errno.h>
@@ -112,9 +111,9 @@ int Startnextpage(t_superblock *superblock) {
       continue;                        // Different file name
     if (pf->mode!=superblock->mode)
       continue;                        // Different compression mode
-    if (pf->modified.dwLowDateTime!=superblock->modified.dwLowDateTime ||
-      pf->modified.dwHighDateTime!=superblock->modified.dwHighDateTime)
-      continue;                        // Different timestamp - wrong version?
+    // The timestamp is not compared: a second copy printed later from the same
+    // bytes may carry another one. Versions mixed up despite equal name, sizes
+    // and CRC are caught by the SHA-256 on the page.
     if (pf->datasize!=superblock->datasize)
       continue;                        // Different compressed size
     if (pf->origsize!=superblock->origsize)
@@ -127,7 +126,9 @@ int Startnextpage(t_superblock *superblock) {
   if (slot>=NFILE) {
     // No matching descriptor, create new one.
     if (freeslot<0) {
-      Reporterror("Maximal number of processed files exceeded");
+      Reportpagelabel(superblock->name);
+      Reporterror("Too many different files in one run; page skipped, decode it separately");
+      pb_filesdropped++;
       return -1; };
     slot=freeslot;
     pf=pb_fproc+slot;
@@ -167,6 +168,7 @@ int Startnextpage(t_superblock *superblock) {
   // Invalidate page limits and report success.
   pf=pb_fproc+slot;
   pf->page=superblock->page;
+  pf->thispagesize=superblock->pagesize;
   if(superblock->ngroup && pf->ngroup!=superblock->ngroup) {
     for(i=0;i<pf->nblock;i++) if(pf->datavalid[i]==2) pf->datavalid[i]=0;
     pf->ngroup=superblock->ngroup;
@@ -228,7 +230,7 @@ int Addblock(t_block *block,int slot) {
 // 1 when every block of the page last started in this slot is in.
 int Pagecomplete(int slot) {
   t_fproc *pf=pb_fproc+slot;
-  int j,onpage=(int)(pf->pagesize/NDATA),firstblock=(pf->page-1)*onpage;
+  int j,onpage=(int)(pf->thispagesize/NDATA),firstblock=(pf->page-1)*onpage;
   for (j=firstblock; j<firstblock+onpage && j<pf->nblock; j++)
     if (pf->datavalid[j]!=1) return 0;
   return 1;
@@ -369,20 +371,42 @@ int Namefrompagelabel(const char *label,char *out,int size) {
 // never widen access. A name taken off a sheet is created exclusively - a
 // restore run in the wrong directory must not eat whatever happened to share
 // the name, and that goes for the map as much as for the data. An explicit -o
-// truncates, as it always has: the caller named that path.
-static FILE *Createfile(const char *path,const char *mode,int exclusive) {
-  int flags=O_WRONLY|O_CREAT|(exclusive?O_EXCL:O_TRUNC);
+// opens what is there without truncating it, so the caller can still back out;
+// *created tells whether the file is new.
+static FILE *Createfile(const char *path,const char *mode,int exclusive,int *created) {
+  int flags=O_WRONLY|O_CREAT,perm=0600;
 #ifdef _WIN32
-  int fd=_open(path,flags|(strchr(mode,'b')?_O_BINARY:_O_TEXT),_S_IREAD|_S_IWRITE);
-  if (fd<0) return NULL;
-  FILE *f=_fdopen(fd,mode);
-#else
-  int fd=open(path,flags,0600);
+  flags|=strchr(mode,'b')?_O_BINARY:_O_TEXT; perm=_S_IREAD|_S_IWRITE;
+#endif
+  int fd=open(path,flags|O_EXCL,perm);
+  *created=fd>=0;
+  if (fd<0 && !exclusive) fd=open(path,flags,perm);
   if (fd<0) return NULL;
   FILE *f=fdopen(fd,mode);
-#endif
   if (f==NULL) close(fd);
   return f;
+}
+
+// True when both paths exist and lead to one file, whatever they are spelled
+// like. Asked before writing over something the user still needs.
+int Samefile(const char *a,const char *b) {
+#ifdef _WIN32
+  const char *path[2]={a,b};
+  BY_HANDLE_FILE_INFORMATION info[2];
+  for (int i=0; i<2; i++) {
+    HANDLE h=CreateFileA(path[i],0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+      NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,NULL);
+    if (h==INVALID_HANDLE_VALUE) return 0;
+    int ok=GetFileInformationByHandle(h,info+i);
+    CloseHandle(h);
+    if (!ok) return 0; };
+  return info[0].dwVolumeSerialNumber==info[1].dwVolumeSerialNumber &&
+    info[0].nFileIndexHigh==info[1].nFileIndexHigh &&
+    info[0].nFileIndexLow==info[1].nFileIndexLow;
+#else
+  struct stat sa,sb;
+  return stat(a,&sa)==0 && stat(b,&sb)==0 && sa.st_dev==sb.st_dev && sa.st_ino==sb.st_ino;
+#endif
 }
 
 // True when every block holding [from,to) has been read. The bytes written
@@ -413,14 +437,16 @@ int Saverestoredfile(int slot,int force) {
   int badcrc=allblocks && Crc16(pf->data,pf->datasize)!=pf->filecrc;
   int partial=incomplete || badcrc;
   if(partial && !force) {
-    Reporterror(incomplete?"Incomplete file":"File checksum mismatch"); return -1;
+    Reporterror(incomplete?"Incomplete file: scan again or use --force to accept damaged pages":
+      "File checksum mismatch"); return -1;
   }
   if(badcrc) fprintf(stderr,"Warning: file checksum mismatch; saving recovered bytes unchanged\n");
   uchar *data=pf->data;
   uint32_t length=pf->origsize;
   const char *path=pb_outfile;
   char mapname[MAXPATH+8],chosen[MAXPATH],note[MAXPATH+64];
-  int exclusive=0;
+  char got[SHA256_HEXLEN+1],carried[SHA256_HEXLEN+1]="",verdict[SHA256_HEXLEN+64]="";
+  int exclusive=0,newfile,newmap;
   // With no -o, the page says what the file was called. Its label is printed
   // when the page is read either way, so what lands on disk is never a surprise.
   if (path[0]==0) {
@@ -433,39 +459,62 @@ int Saverestoredfile(int slot,int force) {
   // Addblock, so it is only safe because the CLI saves once after every scan.
   for(int i=0;i<pf->nblock;i++)
     if(pf->datavalid[i]!=1) memset(data+(size_t)i*NDATA,0,NDATA);
-  FILE *out=Createfile(path,"wb",exclusive);
+  // Every check comes before the first write, so that the map and the screen
+  // say the same thing. The digest is always given, not only when there is
+  // something to compare it against: the encoder printed it and --header puts
+  // it on the sheet, so a restore can be checked by eye. The file's own
+  // checksum is 16 bits, which catches damage but proves nothing.
+  // A page written since 1.7 keeps its own digest in the last 32 bytes of the
+  // stored data, and the gap past origsize gives it away: padding alone never
+  // reaches 32.
+  int hasdigest=pf->datasize>=pf->origsize+SHA256_SIZE;
+  int digestread=hasdigest && Rangeread(pf,pf->datasize-SHA256_SIZE,pf->datasize);
+  Sha256hex(data,length,got);
+  if(digestread) for(int i=0;i<SHA256_SIZE;i++)
+    sprintf(carried+2*i,"%02x",data[pf->datasize-SHA256_SIZE+i]);
+  // With --expect the bytes are checked against a digest the user wrote down.
+  // Gaps are zeros, so a damaged restore cannot match the page's own digest and
+  // is not accused; its digest only tells two attempts at one page apart.
+  int badexpect=pb_expect[0] && strcmp(got,pb_expect)!=0;
+  int mismatch=badexpect || (!partial && digestread && strcmp(got,carried)!=0);
+  if(mismatch) snprintf(verdict,sizeof(verdict),", but %s %s",
+    badexpect?"--expect said":"the page carries",badexpect?pb_expect:carried);
+  else if(pb_expect[0]) strcpy(verdict," matches --expect");
+  else if(partial) strcpy(verdict," (of the damaged output, gaps zero-filled)");
+  else if(digestread) strcpy(verdict,", matching the digest the page carries");
+  else if(hasdigest) strcpy(verdict," (the page carries a digest, but the block holding it was not recovered)");
+  // Both files are opened before either is touched: a map that cannot be
+  // created must not cost the caller the previous result.
+  FILE *out=Createfile(path,"wb",exclusive,&newfile);
   if(!out) {
     snprintf(note,sizeof(note),exclusive && errno==EEXIST?
       "%s is already here; pass -o to restore it somewhere else":
       "Unable to create output %s",path);
-    Reporterror(note);goto failed;
+    Reporterror(note);return -1;
   }
-  int ok=fwrite(data,1,length,out)==length;
+  snprintf(mapname,sizeof(mapname),"%s.map",path);
+  FILE *map=Createfile(mapname,"w",exclusive,&newmap);
+  if(!map) {
+    snprintf(note,sizeof(note),exclusive && errno==EEXIST?
+      "%s is already here; pass -o to restore it somewhere else":
+      "Unable to create missing-range map %s",mapname);
+    Reporterror(note);
+    fclose(out);
+    if(newfile) remove(path);          // Only what this run created
+    return -1;
+  }
+#ifdef __linux__
+  chmod(path,0600);                    // existing files keep their old mode otherwise
+  chmod(mapname,0600);
+#endif
+  int ok=ftruncate(fileno(out),0)==0 && ftruncate(fileno(map),0)==0 &&
+    fwrite(data,1,length,out)==length;
   if(fclose(out)!=0) ok=0;
-  if(!ok) {Reporterror("Output write error");goto failed;}
-#ifdef __linux__
-  chmod(path,0600);                    // an existing output keeps its old mode otherwise
-#endif
+  if(!ok) {fclose(map);Reporterror("Output write error");return -1;}
   {
-    // Rewrite the map on every save, so a later complete restore cannot leave stale gaps.
-    snprintf(mapname,sizeof(mapname),"%s.map",path);
-    FILE *map=Createfile(mapname,"w",exclusive);
-#ifdef __linux__
-    if(map) chmod(mapname,0600);       // an existing map keeps its old mode otherwise
-#endif
-    if(!map) {
-      snprintf(note,sizeof(note),exclusive && errno==EEXIST?
-        "%s is already here; pass -o to restore it somewhere else":
-        "Unable to create missing-range map %s",mapname);
-      Reporterror(note);
-      // The data file was created exclusively in this run, so removing it loses
-      // nothing of the caller's - and leaves the advice above possible to take.
-      if(exclusive) remove(path);
-      goto failed;
-    }
-    fprintf(map,"Format: original file, missing bytes filled with zeros\nStatus: %s\nFile checksum: %s\nOriginal bytes: %u\nRecovered blocks: %d/%d\nMissing ranges: start inclusive, end exclusive; offsets in original file\n",
-      partial?"DAMAGED":"COMPLETE",incomplete?"not checked (missing blocks)":badcrc?"MISMATCH (damage locations unknown)":"OK",
-      length,pf->ndata,pf->nblock);
+    fprintf(map,"Format: original file, missing bytes filled with zeros\nStatus: %s\nFile checksum: %s\nSHA-256: %s%s\nOriginal bytes: %u\nRecovered blocks: %d/%d\nMissing ranges: start inclusive, end exclusive; offsets in original file\n",
+      partial?"DAMAGED":"COMPLETE",!allblocks?"not checked (missing blocks)":badcrc?"MISMATCH (damage locations unknown)":"OK",
+      got,verdict,length,pf->ndata,pf->nblock);
     for(int i=0;i<pf->nblock;) {
       if(pf->datavalid[i]==1) {i++;continue;}
       uint32_t start=i*NDATA;
@@ -474,68 +523,24 @@ int Saverestoredfile(int slot,int force) {
       if(start<end) fprintf(map,"%u %u\n",start,end);
     }
     ok=!ferror(map);if(fclose(map)!=0) ok=0;
-    if(!ok) {Reporterror("Missing-range map write error");goto failed;}
+    if(!ok) {Reporterror("Missing-range map write error");return -1;}
   }
   if(!partial) {
 #ifdef _WIN32
     HANDLE handle=CreateFileA(path,FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     FILETIME modified={pf->modified.dwLowDateTime,pf->modified.dwHighDateTime};
     if(handle!=INVALID_HANDLE_VALUE) {SetFileTime(handle,NULL,NULL,&modified);CloseHandle(handle);}
-    SetFileAttributesA(path,pf->attributes?pf->attributes:FILE_ATTRIBUTE_NORMAL);
+    // Read-only and hidden are left out: the next restore to this path would fail.
+    uint32_t attributes=pf->attributes&~(FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_HIDDEN);
+    SetFileAttributesA(path,attributes?attributes:FILE_ATTRIBUTE_NORMAL);
 #elif defined(__linux__)
     struct stat st; struct utimbuf times;
     if(stat(path,&st)==0) {times.actime=st.st_atime;times.modtime=convertToPosixTime(pf->modified);utime(path,&times);}
 #endif
   }
-  // With --expect the restored bytes are checked against a digest the user
-  // wrote down at encode time; the file is still written, so the mismatch is
-  // reported rather than hidden.
-  // The digest of what was written, always, not only when there is something
-  // to compare it against. The encoder printed it and --header puts it on the
-  // sheet, so with it here the restore can be checked by eye against the paper
-  // - and the file's own checksum is 16 bits, which catches damage but proves
-  // nothing. A partial restore is named as such: its gaps are zeros, so its
-  // digest cannot match the sheet and is only good for telling two attempts of
-  // the same damaged page apart.
-  int mismatch=0;
-  {
-    char got[SHA256_HEXLEN+1],carried[SHA256_HEXLEN+1];
-    // A page written since 1.7 keeps its own digest in the last 32 bytes of
-    // the stored data, and the gap past origsize gives it away: padding alone
-    // never reaches 32. So the restore is checked with nothing kept on the
-    // side, and unlike the 16-bit file checksum the answer is proof.
-    int hasdigest=pf->datasize>=pf->origsize+SHA256_SIZE &&
-      Rangeread(pf,pf->datasize-SHA256_SIZE,pf->datasize);
-    Sha256hex(data,length,got);
-    if(hasdigest) {
-      for(int i=0;i<SHA256_SIZE;i++)
-        sprintf(carried+2*i,"%02x",pf->data[pf->datasize-SHA256_SIZE+i]); }
-    if(pb_expect[0]) {
-      mismatch=strcmp(got,pb_expect)!=0;
-      if(mismatch)
-        fprintf(stderr,"SHA-256 of the restored file is %s, --expect said %s\n",got,pb_expect);
-      else
-        printf("SHA-256 %s matches --expect\n",got);
-    }
-    else if(partial)
-      printf("SHA-256 %s (of the damaged output, gaps zero-filled)\n",got);
-    else if(hasdigest && strcmp(got,carried)==0)
-      printf("SHA-256 %s, matching the digest the page carries\n",got);
-    else if(pf->datasize>=pf->origsize+SHA256_SIZE)
-      printf("SHA-256 %s (the page carries a digest, but the block holding "
-        "it was not recovered)\n",got);
-    else
-      printf("SHA-256 %s\n",got);
-    // Gaps are zeros, so a damaged restore cannot match and is not accused.
-    if(!partial && hasdigest && strcmp(got,carried)!=0) {
-      fprintf(stderr,"SHA-256 of the restored file is %s, but the page "
-        "carries %s\n",got,carried);
-      mismatch=1; }
-  }
+  fprintf(mismatch?stderr:stdout,"SHA-256 %s%s\n",got,verdict);
   printf("Saved %s%s\n",path,mismatch?" (HASH MISMATCH)":partial?" (DAMAGED)":"");
-  if(mismatch) {Reporterror(pb_expect[0]?"Restored file does not match --expect":
+  if(mismatch) {Reporterror(badexpect?"Restored file does not match --expect":
     "Restored file does not match the digest on the page");return -1;}
   return partial?2:0;
-failed:
-  return -1;
 }

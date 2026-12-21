@@ -997,6 +997,9 @@ static void Printnextpage(t_printdata *print) {
       n=snprintf(path,sizeof(path),"%s%s%s%s",drv,dir,nam,ext);
     if (n<0 || n>=(int)sizeof(path)) {
       Reporterror("Page name too long");Stopprinting(print);return; };
+    if (Samefile(pdf?print->outbmp:path,print->infile)) {
+      Reporterror("Output would overwrite the input file; choose another -o");
+      Stopprinting(print);return; };
     // Copy the grid onto a full white sheet, preserving physical margins.
     int stride=(print->sheetwidth+3)&~3;
     size_t bytes=(size_t)stride*print->sheetheight;

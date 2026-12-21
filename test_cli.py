@@ -127,6 +127,7 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     bad=run('--decode','-i',page,'-o',output,'--expect','f'*64,code=1)
     assert 'HASH MISMATCH' in bad.stdout and digest in bad.stderr
     assert output.read_bytes()==original  # the file is still written
+    assert '--expect said '+'f'*64 in Path(str(output)+'.map').read_text()
     for opts in [('--expect','abc'),('--expect','g'+'f'*63),('--expect',digest+'0')]:
         run('--decode','-i',page,'-o',output,*opts,code=1)
     run('--encode','-i',source,'-o',page,'--expect',digest,code=1)
@@ -188,6 +189,11 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     curved.write_bytes(b)
     p=run('--decode','-i',curved,'-o',output)
     assert output.read_bytes()==bigger.read_bytes() and 'Retrying on a rectified grid' in p.stdout,p.stdout
+    # An A6 copy of the same file next to it, in either order: a scan added must
+    # never cost blocks. The other page size used to pass every page for complete.
+    run('--encode','-i',bigger,'-o',root/'a6copy.bmp','--paper','A6','--dpi',100)
+    for scans in [(root/'a6copy_0001.bmp',curved),(curved,root/'a6copy_0001.bmp')]:
+        run('--decode','-o',output,*scans);assert output.read_bytes()==bigger.read_bytes()
     curved.unlink()
     # A photo taken at an angle: the grid is a trapezoid, one end 10% narrower.
     # Half the blocks were lost until an incomplete page got a pass with the
@@ -233,6 +239,28 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     run('--encode','-i',edge,'-o',root/'edge.bmp','--dpi',100,'-r',5,'--no-header')
     edgepages=sorted(root.glob('edge_*.bmp'));assert len(edgepages)==2
     run('--decode','-o',output,*edgepages);assert output.read_bytes()==edge.read_bytes()
+    # Page two holds nothing but padding and the digest. Without it every byte of
+    # the file is still here: a complete restore, with the checks named as skipped.
+    run('--decode','-o',output,edgepages[0]);assert output.read_bytes()==edge.read_bytes()
+    text=Path(str(output)+'.map').read_text()
+    assert 'Status: COMPLETE' in text and 'File checksum: not checked' in text,text
+    # A map that cannot be created must not cost the previous result, nor leave
+    # a new file without its map.
+    kept=root/'kept';kept.write_text('previous result');(root/'kept.map').mkdir();(root/'fresh.map').mkdir()
+    run('--decode','-i',edgepages[0],'-o',kept,code=1);assert kept.read_text()=='previous result'
+    run('--decode','-i',edgepages[0],'-o',root/'fresh',code=1);assert not (root/'fresh').exists()
+    # No output lands on an input: not a numbered page, not under another
+    # spelling of the path, not a PDF, and not a restored file on its own scan.
+    for name,out in [('snap_0001.bmp','snap.bmp'),('snap_0002.bmp','snap.bmp'),('own.pdf','sub/../own.pdf')]:
+        (root/'sub').mkdir(exist_ok=True)
+        victim=root/name;victim.write_bytes(edge.read_bytes())
+        p=run('--encode','-i',victim,'-o',str(root)+'/'+out,'--dpi',100,code=1)
+        assert 'overwrite the input' in p.stderr and victim.read_bytes()==edge.read_bytes(),(name,p.stderr)
+        victim.unlink()
+    scan=edgepages[1].read_bytes()
+    run('--decode','--force','-o',edgepages[1],*edgepages,code=1)
+    run('--decode','-i',root/'edge.bmp','-p',2,'-o',edgepages[1],code=1)
+    assert edgepages[1].read_bytes()==scan
     other=root/'other.bin';other.write_bytes(bytes(range(255,-1,-1))*320)
     run('--encode','-i',other,'-o',root/'other.bmp','--dpi',100)
     run('--decode','--force','-o',output,pages[0],root/'other_0001.bmp',code=1)
@@ -336,6 +364,27 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     assert 'names one path' in denied.stderr,denied.stderr
     denied=run('--decode','--expect',digest,rule,sheet2,code=1)
     assert 'one digest' in denied.stderr,denied.stderr
+    # Six files used to be one too many, and with --force the sixth was left out
+    # with exit status 0.
+    stack=root/'stack';stack.mkdir();sheets=[]
+    for i in range(6):
+        item=root/f'item{i}.dat';item.write_bytes(original[:256+i]);sheets.append(root/f'item{i}.bmp')
+        run('--encode','-i',item,'-o',sheets[-1],'--dpi',100,'--paper-size','100x100mm')
+    run('--decode',*sheets,cwd=stack)
+    for i in range(6): assert (stack/f'item{i}.dat').read_bytes()==original[:256+i]
+    # A second copy printed from the same bytes under another date is the same file.
+    os.utime(root/'item0.dat',(1700000000,1700000000))
+    run('--encode','-i',root/'item0.dat','-o',sheets[1],'--dpi',100,'--paper-size','100x100mm')
+    run('--decode','-o',output,*sheets[:2]);assert output.read_bytes()==original[:256]
+    # Read-only and hidden are not restored: the next restore to that path failed.
+    if os.name=='nt':
+        import ctypes
+        setattributes=ctypes.windll.kernel32.SetFileAttributesW
+        assert setattributes(str(root/'item0.dat'),3)
+        run('--encode','-i',root/'item0.dat','-o',sheets[0],'--dpi',100,'--paper-size','100x100mm')
+        setattributes(str(root/'item0.dat'),128)
+        for _ in range(2): run('--decode','-i',sheets[0],'-o',root/'twice')
+        assert (root/'twice').read_bytes()==original[:256]
     # -r 0 lays the page out with no recovery blocks at all: labels spread over
     # the sheet and data everywhere else. It is the same format - a data block's
     # address has always carried zero in its top nibble - so the decoder needs

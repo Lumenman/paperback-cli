@@ -292,7 +292,7 @@ int    Decodeblock(t_procdata *pdata,int posx,int posy,t_data *result);
 ////////////////////////////////////////////////////////////////////////////////
 //////////////////////////////// FILE PROCESSOR ////////////////////////////////
 
-#define NFILE          5               // Max number of simultaneous files
+#define NFILE          64              // Max number of simultaneous files
 
 typedef struct t_fproc {               // Descriptor of processed file
   int            busy;                 // In work
@@ -301,13 +301,14 @@ typedef struct t_fproc {               // Descriptor of processed file
   FileTimePortable modified;           // last modify time
   uint32_t       attributes;           // Basic file attrributes
   uint32_t       datasize;             // Size of stored data
-  uint32_t       pagesize;             // Size of stored data on page
+  uint32_t       pagesize;             // Size of stored data on page, 0: mixed
   uint32_t       origsize;             // Size of original data
   uint32_t       mode;                 // Reserved mode, must be zero
   int            npages;               // Total number of pages
   uint32_t       filecrc;              // 16-bit CRC of stored data
   // Properties of currently processed page.
   int            page;                 // Currently processed page
+  uint32_t       thispagesize;         // Its own pagesize, whatever other copies use
   int            ngroup;               // Actual NGROUP on the page
   uint32_t       minpageaddr;          // Minimal address of block on page
   uint32_t       maxpageaddr;          // Maximal address of block on page
@@ -325,6 +326,7 @@ typedef struct t_fproc {               // Descriptor of processed file
 } t_fproc;
 
 extern t_fproc   pb_fproc[NFILE];             // Processed file
+extern int       pb_filesdropped;             // Readable pages with no slot left
 
 void   Closefproc(int slot);
 int    Startnextpage(t_superblock *superblock);
@@ -334,6 +336,7 @@ int    Pagecomplete(int slot);
 void   Reportpagelabel(const char *label);
 int    Namefrompagelabel(const char *label,char *out,int size);
 int    Saverestoredfile(int slot,int force);
+int    Samefile(const char *a,const char *b);
 
 
 ////////////////////////////////////////////////////////////////////////////////

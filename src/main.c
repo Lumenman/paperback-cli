@@ -25,7 +25,7 @@ int       pb_marginleft;
 int       pb_marginright;
 int       pb_margintop;
 int       pb_marginbottom;
-int pb_errors, pb_force;
+int pb_errors, pb_force, pb_filesdropped;
 char pb_expect[SHA256_HEXLEN+1];
 double pb_paperwidth=210, pb_paperheight=297;
 double pb_margins[4]={10,10,10,10};
@@ -175,6 +175,9 @@ int main(int argc,char **argv) {
     if(snprintf(path,sizeof(path),"%s%s%s_%04d%s",drv,dir,name,i+1,ext)
       >=(int)sizeof(path)) {Reporterror("Page name too long");status=1;break;}
    } else strcpy(path,inputs[i]);
+   // The scan may be the only one there is; a file restored over it is a loss.
+   if(pb_outfile[0] && Samefile(path,pb_outfile)) {
+    Reporterror("-o names one of the scans; nothing was written");free(inputs);return 1; }
    printf("Decoding %s\n",path);
    int errors=pb_errors;
    if(Decodebitmap(path)==0) while(pb_procdata.step) Nextdataprocessingstep(&pb_procdata);
@@ -210,14 +213,11 @@ int main(int argc,char **argv) {
    }
    // One file's failure does not cancel the others: every file that can be
    // written is written, and the worst outcome decides the exit status.
-   if(pf->ndata!=pf->nblock && !pb_force) {
-    Reporterror("Incomplete file: scan again or use --force to accept damaged pages");status=1;
-   } else {
-    int saved=Saverestoredfile(slot,pb_force);
-    if(saved<0) status=1;
-    else if(saved && status!=1) status=saved;
-   }
+   int saved=Saverestoredfile(slot,pb_force);
+   if(saved<0) status=1;
+   else if(saved && status!=1) status=saved;
   }
+  if(pb_filesdropped) status=1;        // --force forgives bad scans, not lost files
   for(int i=0;i<NFILE;i++) Closefproc(i);
  }
  free(inputs);return status;
