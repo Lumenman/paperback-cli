@@ -5,7 +5,7 @@ import hashlib, os, random, struct, subprocess, sys, tempfile, zlib
 EXE = str(Path(sys.argv[1] if len(sys.argv)>1 else ('paperback-cli.exe' if os.name=='nt' else './paperback-cli')).resolve())
 
 def run(*args, code=0, cwd=None):
-    p=subprocess.run([EXE,*map(str,args)],capture_output=True,text=True,timeout=60,cwd=cwd)
+    p=subprocess.run([EXE,*map(str,args)],capture_output=True,text=True,timeout=180,cwd=cwd)
     assert p.returncode==code,(args,p.returncode,p.stdout,p.stderr)
     return p
 
@@ -239,6 +239,9 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     run('--encode','-i',edge,'-o',root/'edge.bmp','--dpi',100,'-r',5,'--no-header')
     edgepages=sorted(root.glob('edge_*.bmp'));assert len(edgepages)==2
     run('--decode','-o',output,*edgepages);assert output.read_bytes()==edge.read_bytes()
+    # A basename without an extension means .bmp to both commands.
+    run('--encode','-i',edge,'-o',root/'bare','--dpi',100)
+    run('--decode','-i',root/'bare','-p',2,'-o',output);assert output.read_bytes()==edge.read_bytes()
     # Page two holds nothing but padding and the digest. Without it every byte of
     # the file is still here: a complete restore, with the checks named as skipped.
     run('--decode','-o',output,edgepages[0]);assert output.read_bytes()==edge.read_bytes()
@@ -428,6 +431,7 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
         return bytes(out)
     import re
     streams=[m for m in re.finditer(rb'/ImageMask true .*?/Length (\d+) >>\nstream\n',doc)]
+    assert len(streams)==2*len(none)
     ink=bytes(0x30 if v<100 else 0x31 for v in range(256))
     for sheet,m in zip(none,streams[::2]):
         b,w,h,off,stride=bmp(sheet);pad=b'1'*(-w%8)

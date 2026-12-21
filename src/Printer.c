@@ -208,7 +208,7 @@ static void Preparefiletoprint(t_printdata *print)
   print->origsize=GetFileSize (h, &highsize);
   l=highsize;
   CloseHandle(h);
-  if (print->origsize==0 || print->origsize>MAXSIZE || l!=0) {
+  if (print->origsize==0 || print->origsize>MAXSIZE-SHA256_SIZE || l!=0) {
     Reporterror("Invalid file size");
     Stopprinting(print);
     return; 
@@ -226,7 +226,7 @@ static void Preparefiletoprint(t_printdata *print)
   // Get time of last file modification.
   print->modified = convertToFileTime(fileInfo.st_mtime);
   // Get original (uncompressed) file size.
-  if (fileInfo.st_size<=0 || fileInfo.st_size>MAXSIZE) {
+  if (fileInfo.st_size<=0 || fileInfo.st_size>MAXSIZE-SHA256_SIZE) {
     Reporterror("Invalid file size");
     Stopprinting(print);
     return;
@@ -322,6 +322,14 @@ static void Initializeprinting(t_printdata *print) {
   // Note that name in superdata may be not null-terminated.
   printf("Encoding %s to bitmap\n", fil);
   size_t dataSize = sizeof(print->superdata.name);
+  // A name too long for the label loses its middle, not its extension.
+  if (strlen(fil)>=dataSize) {
+    size_t e=strlen(ext),n;
+    if (e>dataSize/2) e=0;             // A dot in a long sentence, not a type
+    n=dataSize-1-e;
+    for (i=0; i<3 && ((uchar)fil[n]&0xC0)==0x80; i++) n--; // Whole UTF-8 letters
+    memcpy(fil+n,ext,e); fil[n+e]='\0';
+    printf("File name is too long for the page label, shortened to %s\n",fil); };
   strncpy(print->superdata.name,fil,dataSize);
   print->superdata.name[dataSize-1] = '\0'; // ensure that later string operations don't overflow into binary data
   // If printing to paper, ask user to select printer and, if necessary, adjust
@@ -422,7 +430,7 @@ static void Initializeprinting(t_printdata *print) {
   else {
     //print->dc=NULL;
     print->frompage=0;
-    print->topage=9999;
+    print->topage=9998;                // 0-based: page 9999 is the last -p accepts
     if (pb_resx==0 || pb_resy==0) {
       print->ppix=300; print->ppiy=300; }
     else {
@@ -704,6 +712,13 @@ static int Pdfstencil(t_printdata *print,int k,const uchar *sheet,int stride,
     fputs("\nendstream\nendobj\n",print->hpdf)>=0;
 };
 
+// Service function, tells whether the PDF can still be indexed: an offset in the
+// cross-reference table has ten digits, and ftell() fails past 2 GiB on Windows.
+static int Pdffits(FILE *f) {
+  long long at=ftell(f);
+  return at>=0 && at<=9999999999LL;
+};
+
 // Service function, appends one sheet to the PDF, opening it on the first page.
 // Each page is four objects from 3+4*page: dots, header text, content, page.
 // The page is exactly the paper size; the sheet bitmap, a pixel wider than the
@@ -747,6 +762,10 @@ static int Pdfpage(t_printdata *print,const uchar *sheet,int stride,int npages) 
   fprintf(print->hpdf,"%d 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] "
     "/Resources << /XObject << /D %d 0 R /T %d 0 R >> >> /Contents %d 0 R >>\nendobj\n",
     k+3,pw,ph,k,k+1,k+2);
+  // Every offset taken so far, and that of the table, is at most this one.
+  if (!Pdffits(print->hpdf)) {
+    Reporterror("PDF is too large; write BMP pages or split the file");
+    return 0; };
   return !ferror(print->hpdf);
 };
 

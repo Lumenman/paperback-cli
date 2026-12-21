@@ -5,6 +5,8 @@
 #include <assert.h>
 // Exercise bit recognition before its result reaches the file assembler.
 #include "src/Decoder.c"
+// And the limits of a sheet set before any of it is written.
+#include "src/Printer.c"
 
 static void check_recognition_addresses(void) {
   // Real scans produced the three long addresses below out of erasure-assisted
@@ -57,6 +59,54 @@ static void check_retry_without_orientation(void) {
   }
 }
 
+static void check_encoder_limits(void) {
+  t_printdata p;FILE *f;
+  pb_dpi=150;pb_dotpercent=70;
+  // The stored data is the file plus its digest, and it is the stored data that
+  // the decoder holds to MAXSIZE: the largest file accepted must fill it exactly.
+  for (int over=0;over<2;over++) {
+    memset(&p,0,sizeof(p));p.step=1;strcpy(p.infile,"core-huge.bin");
+    f=fopen(p.infile,"wb");assert(f);
+    assert(fseek(f,MAXSIZE-SHA256_SIZE+over-1,SEEK_SET)==0 && fputc(1,f)==1 && fclose(f)==0);
+    Preparefiletoprint(&p);
+    assert(p.step==(over?0:2));
+    if (!over) assert(p.bufsize==MAXSIZE);
+    Stopprinting(&p);remove("core-huge.bin");
+  }
+  // As many pages as -p can ask for, and not one more.
+  uint32_t pagesize=0;
+  for (int n=0;n<3;n++) {
+    memset(&p,0,sizeof(p));p.step=4;strcpy(p.infile,"a.bin");strcpy(p.outbmp,"a.bmp");
+    p.redundancy=5;p.datasize=n?9999*pagesize+n-1:1;
+    Initializeprinting(&p);
+    assert(p.step==(n==2?0:5));
+    pagesize=p.pagesize;Stopprinting(&p);
+  }
+  // A long name keeps its extension and never ends in half a letter.
+  static const struct {int letters;const char *letter,*ext;int kept;} names[]={
+    {59,"n",".dat",59},{60,"n",".dat",59},{61,"n",".dat",59},{64,"n","",63},
+    {32,"\xD0\xB6",".dat",29}};
+  for (size_t i=0;i<sizeof(names)/sizeof(names[0]);i++) {
+    char want[64]="";
+    memset(&p,0,sizeof(p));p.step=4;p.datasize=1;p.redundancy=5;strcpy(p.outbmp,"a.bmp");
+    for (int n=0;n<names[i].letters;n++) strcat(p.infile,names[i].letter);
+    strcat(p.infile,names[i].ext);
+    for (int n=0;n<names[i].kept;n++) strcat(want,names[i].letter);
+    strcat(want,names[i].ext);
+    Initializeprinting(&p);assert(strcmp(p.superdata.name,want)==0);Stopprinting(&p);
+  }
+  // Offsets past what the table of a PDF holds are refused; nothing is written.
+  f=fopen("core-output.pdf","wb");assert(f);assert(Pdffits(f));
+#ifdef _WIN32
+  assert(_fseeki64(f,0x7FFFFFFFLL,SEEK_SET)==0 && Pdffits(f));
+  assert(_fseeki64(f,0x80000000LL,SEEK_SET)==0 && !Pdffits(f));
+#else
+  assert(fseeko(f,9999999999LL,SEEK_SET)==0 && Pdffits(f));
+  assert(fseeko(f,10000000000LL,SEEK_SET)==0 && !Pdffits(f));
+#endif
+  fclose(f);remove("core-output.pdf");
+}
+
 static void setup(const uchar *bytes,unsigned size) {
   Closefproc(0);
   t_fproc *p=&pb_fproc[0];p->busy=1;p->datasize=p->origsize=size;
@@ -97,6 +147,7 @@ static void map_contains(const char *text) {
 int main(void) {
   check_recognition_addresses();
   check_retry_without_orientation();
+  check_encoder_limits();
   assert(strnicmp("aBc","ABC",64)==0);assert(strnicmp("abc","abd",3)<0);
   char a[64],b[64];memset(a,'a',64);memset(b,'a',64);b[63]='b';assert(strnicmp(a,b,64)<0);
   uchar original[512];for(int i=0;i<512;i++) original[i]=(uchar)i;
