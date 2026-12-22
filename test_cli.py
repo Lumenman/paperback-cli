@@ -189,6 +189,17 @@ with tempfile.TemporaryDirectory(prefix='paperback-test-',dir='.') as folder:
     curved.write_bytes(b)
     p=run('--decode','-i',curved,'-o',output)
     assert output.read_bytes()==bigger.read_bytes() and 'Retrying on a rectified grid' in p.stdout,p.stdout
+    # The same sheet with a corner torn off passes for a photo taken at an angle.
+    # Undoing that perspective bent the grid, and the scan itself was never
+    # rectified: 329 of 334 blocks.
+    torn=root/'torn.bmp';hurt=bytearray(b)
+    for y in range(h//4):
+        n=int(w*.4)*(h//4-y)//(h//4);row=off+(h-1-y)*stride
+        hurt[row:row+n]=b'\xff'*n
+    torn.write_bytes(hurt)
+    p=run('--decode','-i',torn,'-o',output)
+    assert output.read_bytes()==bigger.read_bytes() and 'Retrying with the perspective undone' in p.stdout,p.stdout
+    torn.unlink()
     # An A6 copy of the same file next to it, in either order: a scan added must
     # never cost blocks. The other page size used to pass every page for complete.
     run('--encode','-i',bigger,'-o',root/'a6copy.bmp','--paper','A6','--dpi',100)

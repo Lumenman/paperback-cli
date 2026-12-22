@@ -559,10 +559,13 @@ static int Shrinkgrid(t_procdata *pdata) {
   return 1;
 }
 
+static int Rectifypass(t_procdata *pdata,int kind);
+
 static int Retrygrid(t_procdata *pdata) {
   // A rectified copy gets one search; a perspective-corrected one, the
   // windows too, but not the halving: it is no finer than the photo was.
   if (pdata->rectified && (!pdata->unwarped || pdata->gridtry>=9)) {
+    if (Rectifypass(pdata,pdata->rectified)) return 1;
     if (pdata->rectified==2) Reporterror("Page label is not readable");
     pdata->step=0;
     return 1;
@@ -1366,21 +1369,33 @@ static void Printqualitymap(t_procdata *pdata) {
 // resampled copies of the bitmap (see Rectify.c). A photo taken at an angle
 // shows the grid as a trapezoid: first a copy with that perspective undone.
 // A curved sheet loses blocks to a step that drifts from block to block: then
-// a rectified copy, of the perspective-corrected one if there was one. What a
-// pass reads joins what was accepted already, as from another scan of the sheet.
+// a rectified copy, of the perspective-corrected one if there was one. A torn
+// corner or a curved edge can pass for perspective, and undoing it then bends
+// the grid: so if blocks are still missing, a rectified copy of the scan itself.
+// What a pass reads joins what was accepted already, as from another scan of
+// the sheet.
 static t_superblock rectlabel;         // Label read before the resampled pass
+static uchar *rectscan;                // The scan, kept while its copies are read
+static int rectscanx,rectscany;
 
 static int Rectifypass(t_procdata *pdata,int kind) {
   int sizex,sizey,mode=pdata->mode,unwarped=0;
   uchar *data=NULL;
   if (!pdata->rectified) {
     data=Unperspective(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
-    unwarped=data!=NULL; };
-  if (data==NULL)
+    if (data!=NULL) {
+      unwarped=1;
+      free(rectscan);
+      rectscan=pdata->data; rectscanx=pdata->sizex; rectscany=pdata->sizey;
+      pdata->data=NULL; }; };
+  if (data==NULL && (!pdata->rectified || pdata->unwarped))
     data=Rectifygrid(pdata->data,pdata->sizex,pdata->sizey,&sizex,&sizey);
+  if (data==NULL && rectscan!=NULL) {
+    data=Rectifygrid(rectscan,rectscanx,rectscany,&sizex,&sizey);
+    free(rectscan); rectscan=NULL; };
   if (data==NULL)
     return 0;
-  Startbitmapdecoding(pdata,data,sizex,sizey);  // Frees the original bitmap
+  Startbitmapdecoding(pdata,data,sizex,sizey);  // Frees the bitmap just read
   pdata->mode=mode;
   pdata->rectified=kind;
   pdata->unwarped=unwarped;
@@ -1407,7 +1422,7 @@ static void Finishdecoding(t_procdata *pdata) {
     pdata->superblock=rectlabel;
   // Pass gathered data to file processor.
   if (pdata->superblock.addr==0) {
-    if ((!pdata->rectified || pdata->unwarped) && Rectifypass(pdata,2)) return;
+    if (Rectifypass(pdata,2)) return;
     Reporterror("Page label is not readable"); }
   else {
     fileindex=Startnextpage(&pdata->superblock);
@@ -1416,13 +1431,14 @@ static void Finishdecoding(t_procdata *pdata) {
         Addblock(pdata->blocklist+i,fileindex);
       Finishpage(fileindex,
         pdata->ngood+pdata->nsuper,pdata->nbad,pdata->nrestored);
-      if (!Pagecomplete(fileindex) && (!pdata->rectified || pdata->unwarped)) {
+      if (!Pagecomplete(fileindex)) {
         rectlabel=pdata->superblock;
         if (Rectifypass(pdata,1)) return;
       };
     };
   };
   // Page processed.
+  free(rectscan); rectscan=NULL;
   pdata->step=0;
 };
 
